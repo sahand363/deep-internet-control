@@ -144,6 +144,9 @@ pub struct SecondRates {
     last_session: (u64, u64),
     last_apps: HashMap<String, (u64, u64)>,
     pub top: (f64, f64),
+    /// PolNet-style lightly smoothed top rates for the big numbers:
+    /// new * 0.6 + previous * 0.4. Graph and peak use the exact `top`.
+    pub shown: (f64, f64),
     pub peak: (f64, f64),
     pub apps: HashMap<String, (f64, f64)>,
     pub adapters: HashMap<String, (String, String, bool)>,
@@ -158,6 +161,11 @@ pub fn delta_rate(now: u64, before: u64, secs: f64) -> f64 {
     } else {
         (now - before) as f64 / secs
     }
+}
+
+/// PolNet smoothing: `new * 0.6 + previous * 0.4`.
+pub fn smooth(prev: f64, new: f64) -> f64 {
+    prev * 0.4 + new * 0.6
 }
 
 impl SecondRates {
@@ -181,6 +189,7 @@ impl SecondRates {
             delta_rate(snap.session.up, self.last_session.1, secs),
         );
         self.last_session = (snap.session.down, snap.session.up);
+        self.shown = (smooth(self.shown.0, self.top.0), smooth(self.shown.1, self.top.1));
         self.peak = (self.peak.0.max(self.top.0), self.peak.1.max(self.top.1));
         let mut apps = HashMap::new();
         let mut last = HashMap::new();
@@ -591,8 +600,9 @@ fn refresh(
 ) {
     let s = |v: &str| SharedString::from(v);
     let fr = crate::meter::format_rate;
-    ui.set_down_rate(s(&fr(st.rates.top.0)));
-    ui.set_up_rate(s(&fr(st.rates.top.1)));
+    let short = crate::meter::format_rate_short;
+    ui.set_down_rate(s(&short(st.rates.shown.0)));
+    ui.set_up_rate(s(&short(st.rates.shown.1)));
     ui.set_session_down(s(&crate::meter::format_bytes(snap.session.down)));
     ui.set_session_up(s(&crate::meter::format_bytes(snap.session.up)));
     ui.set_today_down(s(&crate::meter::format_bytes(snap.today.down)));
@@ -605,6 +615,10 @@ fn refresh(
         None => "Public IP unavailable".to_string(),
     };
     ui.set_ip_line(s(&ip));
+    ui.set_public_ip_text(s(&match &snap.public_ip {
+        Some(p) => p.to_string(),
+        None => "checking public IP…".to_string(),
+    }));
     ui.set_adapter_line(s(if snap.selected_name.is_empty() { "—" } else { &snap.selected_name }));
     ui.set_status_line(s(&snap.capture_label));
     ui.set_capture_ok(snap.capture_active);
@@ -629,14 +643,15 @@ fn refresh(
     let d: Vec<f64> = st.rates.graph.iter().map(|p| p.0).collect();
     let u: Vec<f64> = st.rates.graph.iter().map(|p| p.1).collect();
     let peak = d.iter().chain(u.iter()).fold(0.0f64, |m, &v| m.max(v));
-    let max = nice_ceiling(peak.max(1024.0));
+    // PolNet: never scale below 16 KB/s, so idle noise stays flat.
+    let max = nice_ceiling(peak.max(16.0 * 1024.0));
     let (dl, da) = series_paths(&d, max, slots);
     let (ul, ua) = series_paths(&u, max, slots);
     ui.set_down_line(dl.into());
     ui.set_down_area(da.into());
     ui.set_up_line(ul.into());
     ui.set_up_area(ua.into());
-    ui.set_graph_scale(s(&format!("max {}", crate::meter::format_rate(max))));
+    ui.set_graph_scale(s(&format!("max {}", short(max))));
 
     // apps
     let query = ui.get_search().to_string();
@@ -737,6 +752,12 @@ fn refresh(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn polnet_smoothing_weights_new_sample_60_percent() {
+        assert!((smooth(100.0, 200.0) - 160.0).abs() < 1e-9);
+        assert_eq!(smooth(0.0, 0.0), 0.0);
+    }
 
     #[test]
     fn nice_ceiling_rounds_up_to_1_2_5() {

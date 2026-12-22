@@ -47,8 +47,8 @@ export global Theme {
     out property <color> text: dark ? #e9ecf2 : #161a22;
     out property <color> muted: dark ? #8a93a6 : #6b7385;
     out property <color> faint: dark ? #5b6376 : #9aa1b0;
-    out property <color> down: #4cb2ff;
-    out property <color> up: #ffa53d;
+    out property <color> down: #34d399; // PolNet green
+    out property <color> up: #f87171; // PolNet red
     out property <color> danger: #ff5d6c;
     out property <color> ok: #3ccf8e;
     out property <color> accent: #6f8cff;
@@ -341,6 +341,7 @@ export component AppWindow inherits Window {
     in property <string> peak-down;
     in property <string> peak-up;
     in property <string> ip-line;
+    in property <string> public-ip-text: "checking public IP…";
     in property <string> adapter-line;
     in property <string> status-line;
     in property <bool> capture-ok;
@@ -575,6 +576,16 @@ export component AppWindow inherits Window {
                             Stat { label: "PEAK ↓"; value: root.peak-down; }
                             Stat { label: "PEAK ↑"; value: root.peak-up; }
                             Stat { label: "ADAPTER"; value: root.adapter-line; }
+                        }
+                    }
+                    // PolNet-style: who the internet sees you as
+                    Card {
+                        height: 62px;
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            Text { text: "Internet sees you as"; color: Theme.muted; font-size: 11px; horizontal-alignment: center; }
+                            Text { text: root.public-ip-text; color: Theme.text; font-size: 14px; horizontal-alignment: center; overflow: elide; }
                         }
                     }
                     HorizontalLayout {

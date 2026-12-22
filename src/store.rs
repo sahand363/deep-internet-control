@@ -158,6 +158,20 @@ impl Store {
         store
     }
 
+    /// Start a fresh day when the local date changed. Returns true
+    /// when it rolled over. Cheap enough to call on every batch.
+    pub fn roll_over_if_new_day(&mut self) -> bool {
+        let today = Self::today_date();
+        if self.today.date == today {
+            return false;
+        }
+        self.today = DailyTotals {
+            date: today,
+            ..Default::default()
+        };
+        true
+    }
+
     fn default_with_today() -> Self {
         Self {
             config: Config::default(),

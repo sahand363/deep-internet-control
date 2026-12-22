@@ -144,6 +144,20 @@ impl RateCalculator {
     }
 }
 
+/// PolNet-style rate for the big numbers and the graph scale:
+/// `2.4 MB/s`, `850 KB/s`, `120 B/s` (fewer digits, calmer to read).
+pub fn format_rate_short(bps: f64) -> String {
+    if bps >= 1_073_741_824.0 {
+        format!("{:.1} GB/s", bps / 1_073_741_824.0)
+    } else if bps >= 1_048_576.0 {
+        format!("{:.1} MB/s", bps / 1_048_576.0)
+    } else if bps >= 1024.0 {
+        format!("{:.0} KB/s", bps / 1024.0)
+    } else {
+        format!("{:.0} B/s", bps.max(0.0))
+    }
+}
+
 /// Format a rate (bytes/second) as e.g. `0 B/s`, `12.3 KB/s`, `4.56 MB/s`.
 pub fn format_rate(bytes_per_sec: f64) -> String {
     format_bytes_per_sec(bytes_per_sec)
@@ -192,6 +206,14 @@ pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_rate_is_polnet_style() {
+        assert_eq!(format_rate_short(0.0), "0 B/s");
+        assert_eq!(format_rate_short(120.0), "120 B/s");
+        assert_eq!(format_rate_short(850.0 * 1024.0), "850 KB/s");
+        assert_eq!(format_rate_short(2.4 * 1_048_576.0), "2.4 MB/s");
+    }
 
     #[test]
     fn rate_from_a_counter_delta() {

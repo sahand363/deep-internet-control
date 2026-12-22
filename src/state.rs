@@ -1187,6 +1187,9 @@ impl Bridge {
         self.session_up += up_delta;
         {
             let mut store = self.shared.store.lock().unwrap_or_else(|e| e.into_inner());
+            // Roll "Today" over at local midnight while the app keeps
+            // running (before v1.0.2 it only reset on the next launch).
+            store.roll_over_if_new_day();
             store.today.down_bytes += down_delta;
             store.today.up_bytes += up_delta;
         }

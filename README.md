@@ -1,4 +1,4 @@
-# Internet Control — Usage Meter (v1.0.1)
+# Internet Control — Usage Meter (v1.0.2)
 
 A Windows 10/11 (x64) internet usage meter written in Rust. It shows
 **real, precise upload and download** — including over PDAnet phone
@@ -16,6 +16,22 @@ per-app list with **Block / Unblock**, like NetLimiter.
 Next step: per-app speed limiting.
 
 ## What's new
+
+### v1.0.2
+- **App icon:** the exe now carries its icon again, so Explorer,
+  desktop shortcuts, the taskbar and the title bar all show it.
+- **PolNet-style speed display:** green download, red upload, calmer
+  numbers (`2.4 MB/s`, `850 KB/s`) with light smoothing, graph scale
+  never below 16 KB/s, and an "Internet sees you as" card.
+- **Start with Windows works:** it is now a Task Scheduler logon task
+  with highest privileges (no UAC prompt). The old Run key, which
+  Windows skips for admin apps, is removed automatically.
+- **Today rolls over at midnight** while the app is running (it used
+  to reset only on the next launch).
+- Release workflow fixed (exe and zip names).
+- Note: the list of blocked apps is remembered and re-applied the next
+  time Internet Control starts. The filters themselves are removed
+  when it exits.
 
 ### v1.0.1
 - **Fixed: buttons stopped responding a few seconds after start.**
@@ -54,7 +70,7 @@ log file next to the exe.
 
 ## Install
 
-1. Download `internet-control-v1.0.1-windows-x64.zip` from Releases.
+1. Download `internet-control-v1.0.2-windows-x64.zip` from Releases.
 2. Unzip it anywhere. **Keep these files together in one folder:**
    `internet-control.exe`, `WinDivert.dll`, `WinDivert64.sys`.
 3. Run `internet-control.exe` and accept the UAC prompt — WinDivert and
