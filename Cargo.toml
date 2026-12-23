@@ -1,6 +1,6 @@
 [package]
 name = "internet-control"
-version = "1.0.2"
+version = "1.1.0"
 edition = "2021"
 description = "Internet Control v1.0 - precise Windows internet usage meter (works over PDAnet tethering + VPN). Sniff-only WinDivert packet counting with per-app traffic, WFP per-app blocking, native Slint UI."
 license = "MIT"
@@ -47,6 +47,8 @@ windows = { version = "0.62", features = [
     # v1.0 UI: drag/resize the borderless window, rounded corners.
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_Graphics_Dwm",
+    # v1.1: monitor work area (keep the window on screen).
+    "Win32_Graphics_Gdi",
     "Win32_System_DataExchange",
     "Win32_System_Memory",
 ] }

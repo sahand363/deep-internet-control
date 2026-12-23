@@ -403,6 +403,8 @@ pub fn try_start(blocked: Arc<RwLock<HashSet<String>>>) -> CaptureHandle {
     // open sockets) - it no longer needs every packet of the system
     // to pass through this process.
     let blocking = crate::blocker::spawn(blocked.clone());
+    // v1.1: connection watcher for the Connections tab / firewall.
+    crate::firewall::spawn_watcher();
 
     // v1.0: the meter only SNIFFS. Packets are copied to us, never
     // held, so the meter adds zero latency and can never stall the

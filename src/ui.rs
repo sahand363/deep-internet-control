@@ -128,6 +128,14 @@ struct UiState {
     /// drag requests until the synthetic release has been delivered.
     dragging: bool,
     rates: SecondRates,
+    /// Firewall question last shown (to get attention once per app).
+    last_ask: Option<String>,
+    /// Window position tracking (v1.1): last seen, since when, saved.
+    last_pos: Option<(i32, i32)>,
+    pos_since: Instant,
+    saved_pos: Option<(i32, i32)>,
+    /// Set once the saved position was checked against the monitors.
+    placed: bool,
 }
 
 /// Graph length in one-second points.
@@ -243,7 +251,7 @@ fn release_pointer(ui: slint::Weak<AppWindow>, st: Rc<RefCell<UiState>>) {
 
 pub fn run(shared: Arc<Shared>) -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
-    let (dark, opacity, minimal, startup, pinned, size) = {
+    let (dark, opacity, minimal, startup, pinned, size, saved_pos) = {
         let s = shared.store.lock().unwrap_or_else(|e| e.into_inner());
         (
             s.config.dark_theme,
@@ -252,6 +260,7 @@ pub fn run(shared: Arc<Shared>) -> Result<(), slint::PlatformError> {
             s.config.run_on_startup,
             s.config.pinned,
             s.config.window_size.unwrap_or(NORMAL_SIZE),
+            s.config.window_pos,
         )
     };
     let normal_size = (size.0.max(560.0), size.1.max(420.0));
@@ -264,6 +273,12 @@ pub fn run(shared: Arc<Shared>) -> Result<(), slint::PlatformError> {
     ui.set_pinned(pinned);
     let start = if minimal { MINIMAL_SIZE } else { normal_size };
     ui.window().set_size(slint::LogicalSize::new(start.0, start.1));
+    // v1.1: open where it was last time (checked against the
+    // monitors once the window exists, see the timer below).
+    if let Some((x, y)) = saved_pos {
+        ui.window().set_position(slint::PhysicalPosition::new(x, y));
+    }
+    ui.set_fw_enabled(crate::firewall::get().enabled());
 
     let apps_model: Rc<VecModel<AppRow>> = Rc::new(VecModel::default());
     let adapters_model: Rc<VecModel<AdapterRow>> = Rc::new(VecModel::default());
@@ -271,6 +286,8 @@ pub fn run(shared: Arc<Shared>) -> Result<(), slint::PlatformError> {
     ui.set_apps(ModelRc::from(apps_model.clone()));
     ui.set_adapters(ModelRc::from(adapters_model.clone()));
     ui.set_unknown_rows(ModelRc::from(unknown_model.clone()));
+    let fw_model: Rc<VecModel<FwRow>> = Rc::new(VecModel::default());
+    ui.set_fw_rows(ModelRc::from(fw_model.clone()));
 
     let state = Rc::new(RefCell::new(UiState {
         hwnd: None,
@@ -279,6 +296,11 @@ pub fn run(shared: Arc<Shared>) -> Result<(), slint::PlatformError> {
         normal_size,
         dragging: false,
         rates: SecondRates::default(),
+        last_ask: None,
+        last_pos: saved_pos,
+        pos_since: Instant::now(),
+        saved_pos,
+        placed: false,
     }));
     let latest: Rc<RefCell<StateJson>> = Rc::new(RefCell::new(StateJson::default()));
 
@@ -343,6 +365,8 @@ pub fn run(shared: Arc<Shared>) -> Result<(), slint::PlatformError> {
         let st = state.clone();
         ui.on_minimal_changed(move |minimal| {
             let Some(ui) = w.upgrade() else { return };
+            let hwnd = st.borrow().hwnd;
+            let old_rect = hwnd.and_then(crate::win32::window_rect);
             if minimal {
                 save_size(&ui, &sh, &st);
                 if ui.window().is_maximized() {
@@ -353,6 +377,20 @@ pub fn run(shared: Arc<Shared>) -> Result<(), slint::PlatformError> {
             } else {
                 let s = st.borrow().normal_size;
                 ui.window().set_size(slint::LogicalSize::new(s.0, s.1));
+            }
+            // v1.1: grow / shrink away from the nearest screen edge and
+            // stay on the monitor (a Minimal window parked on the right
+            // edge used to expand 90% off-screen). Runs once the new
+            // size has been applied.
+            if let (Some(h), Some(old)) = (hwnd, old_rect) {
+                slint::Timer::single_shot(Duration::from_millis(60), move || {
+                    if let (Some((_, _, nw, nh)), Some(area)) =
+                        (crate::win32::window_rect(h), crate::win32::work_area(old.0, old.1, old.2, old.3))
+                    {
+                        let (x, y) = crate::win32::anchored_pos(old, nw, nh, area);
+                        crate::win32::move_window(h, x, y);
+                    }
+                });
             }
             if let Ok(mut r) = sh.minimal_request.lock() {
                 *r = Some(minimal);
@@ -397,6 +435,34 @@ pub fn run(shared: Arc<Shared>) -> Result<(), slint::PlatformError> {
             }
         });
     }
+
+    // ---- firewall / connections (v1.1)
+    ui.on_fw_toggle(|on| {
+        crate::firewall::get().set_enabled(on);
+        crate::log::log(&format!("firewall: turned {}", if on { "on" } else { "off" }));
+    });
+    {
+        let sh = shared.clone();
+        let l = latest.clone();
+        ui.on_fw_decide(move |key, d| {
+            use crate::firewall::Decision;
+            let fw = crate::firewall::get();
+            let can_block = l.borrow().can_block;
+            match d {
+                0 => fw.decide(key.as_str(), Decision::AllowAlways),
+                1 => fw.decide(key.as_str(), Decision::AllowOnce),
+                2 => {
+                    fw.decide(key.as_str(), Decision::Block);
+                    set_block(&sh, key.as_str(), true, can_block);
+                }
+                _ => {
+                    set_block(&sh, key.as_str(), false, can_block);
+                    fw.decide(key.as_str(), Decision::AllowAlways);
+                }
+            }
+        });
+    }
+    ui.on_fw_forget(|key| crate::firewall::get().forget(key.as_str()));
 
     // ---- apps
     {
@@ -482,6 +548,7 @@ pub fn run(shared: Arc<Shared>) -> Result<(), slint::PlatformError> {
         let apps_model = apps_model.clone();
         let adapters_model = adapters_model.clone();
         let unknown_model = unknown_model.clone();
+        let fw_model = fw_model.clone();
         timer.start(slint::TimerMode::Repeated, Duration::from_millis(100), move || {
             let Some(ui) = w.upgrade() else { return };
             // Window handle: available once the window is shown.
@@ -505,8 +572,13 @@ pub fn run(shared: Arc<Shared>) -> Result<(), slint::PlatformError> {
                 Ok(s) => s.clone(),
                 Err(_) => return,
             };
-            st.borrow_mut().rates.feed(&snap, Instant::now());
+            let stepped = st.borrow_mut().rates.feed(&snap, Instant::now());
+            let hw = st.borrow().hwnd;
+            if let Some(h) = hw {
+                track_window(&ui, &sh, &st, h, stepped);
+            }
             refresh(&ui, &snap, &st.borrow(), &apps_model, &adapters_model, &unknown_model);
+            refresh_firewall(&ui, &st, &fw_model);
             *l.borrow_mut() = snap;
         });
     }
@@ -517,7 +589,90 @@ pub fn run(shared: Arc<Shared>) -> Result<(), slint::PlatformError> {
     result
 }
 
+/// Once a second-ish: put a restored window back on a monitor that
+/// exists (first time only) and remember where the user moved it.
+fn track_window(ui: &AppWindow, shared: &Arc<Shared>, st: &Rc<RefCell<UiState>>, h: isize, stepped: bool) {
+    if !st.borrow().placed {
+        st.borrow_mut().placed = true;
+        crate::win32::keep_on_screen(h);
+        return;
+    }
+    if !stepped || ui.window().is_maximized() || ui.window().is_minimized() {
+        return;
+    }
+    let Some((x, y, _, _)) = crate::win32::window_rect(h) else { return };
+    let mut s = st.borrow_mut();
+    if s.last_pos != Some((x, y)) {
+        s.last_pos = Some((x, y));
+        s.pos_since = Instant::now();
+        return;
+    }
+    // Still for a second and not saved yet: save it.
+    if s.saved_pos != Some((x, y)) && s.pos_since.elapsed() >= Duration::from_millis(900) {
+        s.saved_pos = Some((x, y));
+        let mut store = shared.store.lock().unwrap_or_else(|e| e.into_inner());
+        store.config.window_pos = Some((x, y));
+        store.save();
+    }
+}
+
+/// Connections tab rows and the firewall question.
+fn refresh_firewall(ui: &AppWindow, st: &Rc<RefCell<UiState>>, model: &VecModel<FwRow>) {
+    let fw = crate::firewall::get();
+    let now = crate::firewall::now_unix();
+    let rows: Vec<FwRow> = fw
+        .apps()
+        .into_iter()
+        .map(|a| FwRow {
+            key: a.key.clone().into(),
+            initial: initial_of(&a.name, false).into(),
+            name: a.name.into(),
+            path: a.path.into(),
+            seen: crate::firewall::ago(a.last_seen, now).into(),
+            status: a.status.label().into(),
+            code: a.status.code(),
+        })
+        .collect();
+    let waiting = rows.iter().filter(|r| r.code == 3).count() as i32;
+    sync_model(model, rows);
+    ui.set_fw_waiting(waiting);
+    ui.set_fw_note(fw.unavailable().unwrap_or_default().into());
+    if ui.get_fw_enabled() != fw.enabled() {
+        ui.set_fw_enabled(fw.enabled());
+    }
+    match fw.question() {
+        Some(q) => {
+            ui.set_ask_visible(true);
+            ui.set_ask_key(q.key.clone().into());
+            ui.set_ask_name(q.name.into());
+            ui.set_ask_path(q.path.into());
+            ui.set_ask_seconds(q.seconds_left as i32);
+            ui.set_ask_queued(q.queued as i32);
+            let mut s = st.borrow_mut();
+            if s.last_ask.as_deref() != Some(q.key.as_str()) {
+                s.last_ask = Some(q.key);
+                if let Some(h) = s.hwnd {
+                    crate::win32::attention(h);
+                }
+            }
+        }
+        None => {
+            ui.set_ask_visible(false);
+            st.borrow_mut().last_ask = None;
+        }
+    }
+}
+
 fn save_size(ui: &AppWindow, shared: &Arc<Shared>, st: &Rc<RefCell<UiState>>) {
+    if let Some(h) = st.borrow().hwnd {
+        if !ui.window().is_maximized() && !ui.window().is_minimized() {
+            if let Some((x, y, _, _)) = crate::win32::window_rect(h) {
+                let mut store = shared.store.lock().unwrap_or_else(|e| e.into_inner());
+                store.config.window_pos = Some((x, y));
+                store.save();
+            }
+        }
+    }
     if ui.get_minimal() || ui.window().is_maximized() || ui.window().is_minimized() {
         return;
     }
@@ -652,6 +807,17 @@ fn refresh(
     ui.set_up_line(ul.into());
     ui.set_up_area(ua.into());
     ui.set_graph_scale(s(&format!("max {}", short(max))));
+    ui.set_graph_y4(s(&short(max)));
+    ui.set_graph_y3(s(&short(max * 0.75)));
+    ui.set_graph_y2(s(&short(max * 0.5)));
+    ui.set_graph_y1(s(&short(max * 0.25)));
+    // Each point is one second, so the sum is the bytes moved.
+    let (sum_d, sum_u) = st.rates.graph.iter().fold((0.0, 0.0), |a, p| (a.0 + p.0, a.1 + p.1));
+    ui.set_graph_total(s(&format!(
+        "↓ {}   ↑ {}",
+        crate::meter::format_bytes(sum_d as u64),
+        crate::meter::format_bytes(sum_u as u64)
+    )));
 
     // apps
     let query = ui.get_search().to_string();

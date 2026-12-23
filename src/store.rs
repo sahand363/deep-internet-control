@@ -60,6 +60,19 @@ pub struct Config {
     /// when leaving Minimal.
     #[serde(default)]
     pub window_size: Option<(f32, f32)>,
+    /// Top-left corner of the window in screen pixels (v1.1), for
+    /// whichever view (Minimal / normal) was open last.
+    #[serde(default)]
+    pub window_pos: Option<(i32, i32)>,
+    /// Firewall "ask first" mode (v1.1).
+    #[serde(default)]
+    pub firewall_enabled: bool,
+    /// Programs the firewall lets through (lowercase exe paths).
+    #[serde(default)]
+    pub firewall_allowed: Vec<String>,
+    /// Programs seen connecting (the Connections tab).
+    #[serde(default)]
+    pub firewall_apps: Vec<crate::firewall::SavedApp>,
 }
 
 fn default_true() -> bool {
@@ -84,6 +97,10 @@ impl Default for Config {
             adapter_selection: crate::state::AdapterSelection::default(),
             pinned: false,
             window_size: None,
+            window_pos: None,
+            firewall_enabled: false,
+            firewall_allowed: Vec::new(),
+            firewall_apps: Vec::new(),
         }
     }
 }
@@ -158,6 +175,14 @@ impl Store {
         store
     }
 
+    /// Copy the firewall state into the config (before `save`).
+    pub fn export_firewall(&mut self) {
+        let (on, allowed, apps) = crate::firewall::get().export();
+        self.config.firewall_enabled = on;
+        self.config.firewall_allowed = allowed;
+        self.config.firewall_apps = apps;
+    }
+
     /// Start a fresh day when the local date changed. Returns true
     /// when it rolled over. Cheap enough to call on every batch.
     pub fn roll_over_if_new_day(&mut self) -> bool {
@@ -187,7 +212,11 @@ impl Store {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        if let Ok(text) = serde_json::to_string_pretty(self) {
+        // The firewall keeps its own live state; always save the
+        // current one, whoever calls save().
+        let mut copy = self.clone();
+        copy.export_firewall();
+        if let Ok(text) = serde_json::to_string_pretty(&copy) {
             let _ = std::fs::write(&path, text);
         }
     }

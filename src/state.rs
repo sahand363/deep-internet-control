@@ -1458,7 +1458,8 @@ impl Bridge {
         if let Ok(mut slot) = self.shared.snapshot.write() {
             *slot = snap;
         }
-        if self.last_save.elapsed() > Duration::from_secs(5) {
+        // Firewall answers are saved at once, everything else every 5 s.
+        if crate::firewall::get().take_dirty() || self.last_save.elapsed() > Duration::from_secs(5) {
             self.shared
                 .store
                 .lock()

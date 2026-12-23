@@ -123,9 +123,164 @@ pub fn show_in_folder(path: &str) {
     }
 }
 
+/// A screen rectangle in physical pixels: left, top, right, bottom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Area {
+    pub l: i32,
+    pub t: i32,
+    pub r: i32,
+    pub b: i32,
+}
+
+/// Top-left that keeps a `w`x`h` window fully inside `area` (or at
+/// its top-left when it is bigger than the area). Pure.
+pub fn fit_rect(x: i32, y: i32, w: i32, h: i32, area: Area) -> (i32, i32) {
+    let fx = if w >= area.r - area.l { area.l } else { x.clamp(area.l, area.r - w) };
+    let fy = if h >= area.b - area.t { area.t } else { y.clamp(area.t, area.b - h) };
+    (fx, fy)
+}
+
+/// Where a window that changes size from `old` (x, y, w, h) to
+/// `new_w`x`new_h` should go: it grows away from the screen edge it
+/// sits closest to (a window on the right half keeps its right edge,
+/// one on the bottom half keeps its bottom edge), then is fitted into
+/// the work area. Pure.
+pub fn anchored_pos(old: (i32, i32, i32, i32), new_w: i32, new_h: i32, area: Area) -> (i32, i32) {
+    let (x, y, w, h) = old;
+    let mid_x = (area.l + area.r) / 2;
+    let mid_y = (area.t + area.b) / 2;
+    let nx = if x + w / 2 > mid_x { x + w - new_w } else { x };
+    let ny = if y + h / 2 > mid_y { y + h - new_h } else { y };
+    fit_rect(nx, ny, new_w, new_h, area)
+}
+
+/// The window's screen rectangle (x, y, w, h) in physical pixels.
+#[cfg(windows)]
+pub fn window_rect(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+    let mut r = RECT::default();
+    unsafe { GetWindowRect(HWND(hwnd as *mut core::ffi::c_void), &mut r).ok()? };
+    Some((r.left, r.top, r.right - r.left, r.bottom - r.top))
+}
+
+#[cfg(not(windows))]
+pub fn window_rect(_hwnd: isize) -> Option<(i32, i32, i32, i32)> {
+    None
+}
+
+/// Work area (screen minus taskbar) of the monitor nearest to the
+/// given rectangle. A monitor that was unplugged falls back to the
+/// nearest one that is still there.
+#[cfg(windows)]
+pub fn work_area(x: i32, y: i32, w: i32, h: i32) -> Option<Area> {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    let rect = RECT { left: x, top: y, right: x + w, bottom: y + h };
+    unsafe {
+        let mon = MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(mon, &mut mi).as_bool() {
+            return None;
+        }
+        let r = mi.rcWork;
+        Some(Area { l: r.left, t: r.top, r: r.right, b: r.bottom })
+    }
+}
+
+#[cfg(not(windows))]
+pub fn work_area(_x: i32, _y: i32, _w: i32, _h: i32) -> Option<Area> {
+    None
+}
+
+/// Move the window (size and z-order unchanged).
+#[cfg(windows)]
+pub fn move_window(hwnd: isize, x: i32, y: i32) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER};
+    unsafe {
+        let _ = SetWindowPos(
+            HWND(hwnd as *mut core::ffi::c_void),
+            None,
+            x,
+            y,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
+}
+
+#[cfg(not(windows))]
+pub fn move_window(_hwnd: isize, _x: i32, _y: i32) {}
+
+/// Keep the window fully on a monitor that exists: moves it only
+/// when part of it is off-screen.
+pub fn keep_on_screen(hwnd: isize) {
+    if let Some((x, y, w, h)) = window_rect(hwnd) {
+        if let Some(area) = work_area(x, y, w, h) {
+            let (nx, ny) = fit_rect(x, y, w, h, area);
+            if (nx, ny) != (x, y) {
+                move_window(hwnd, nx, ny);
+            }
+        }
+    }
+}
+
+/// Show the window (restore it if minimized), try to bring it to the
+/// front and flash its taskbar button. Windows may refuse the focus
+/// change; the flash still gets attention.
+#[cfg(windows)]
+pub fn attention(hwnd: isize) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FlashWindowEx, IsIconic, SetForegroundWindow, ShowWindow, FLASHWINFO, FLASHW_ALL, FLASHW_TIMERNOFG, SW_RESTORE,
+    };
+    let h = HWND(hwnd as *mut core::ffi::c_void);
+    unsafe {
+        if IsIconic(h).as_bool() {
+            let _ = ShowWindow(h, SW_RESTORE);
+        }
+        let _ = SetForegroundWindow(h);
+        let fi = FLASHWINFO {
+            cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
+            hwnd: h,
+            dwFlags: FLASHW_ALL | FLASHW_TIMERNOFG,
+            uCount: 3,
+            dwTimeout: 0,
+        };
+        let _ = FlashWindowEx(&fi);
+    }
+}
+
+#[cfg(not(windows))]
+pub fn attention(_hwnd: isize) {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const SCREEN: Area = Area { l: 0, t: 0, r: 1920, b: 1040 };
+
+    #[test]
+    fn fit_pulls_an_off_screen_window_back() {
+        assert_eq!(fit_rect(1800, 100, 960, 660, SCREEN), (960, 100));
+        assert_eq!(fit_rect(-50, -20, 300, 150, SCREEN), (0, 0));
+        assert_eq!(fit_rect(100, 100, 300, 150, SCREEN), (100, 100));
+        assert_eq!(fit_rect(100, 100, 3000, 150, SCREEN), (0, 100));
+    }
+
+    #[test]
+    fn expanding_from_the_right_edge_grows_to_the_left() {
+        // Minimal window parked at the bottom-right corner.
+        let old = (1920 - 340, 1040 - 150, 340, 150);
+        assert_eq!(anchored_pos(old, 960, 660, SCREEN), (960, 380));
+        // Top-left stays top-left.
+        assert_eq!(anchored_pos((10, 10, 340, 150), 960, 660, SCREEN), (10, 10));
+    }
 
     #[test]
     fn edges_map_to_win32_hit_tests() {

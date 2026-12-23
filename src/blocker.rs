@@ -88,6 +88,9 @@ pub fn spawn(blocked: Arc<RwLock<HashSet<String>>>) -> bool {
             crate::log::log(&format!(
                 "blocker: could not open the WFP engine (error {code}) - blocking unavailable"
             ));
+            crate::firewall::get().set_unavailable(Some(
+                "The firewall needs the blocking engine, which could not start. Run as administrator.".to_string(),
+            ));
             false
         }
     }
@@ -205,6 +208,123 @@ mod win {
             }
         }
 
+        /// Add one filter on each of the four ALE layers. `app` limits
+        /// it to one exe; `loopback_only` limits it to loopback
+        /// traffic; neither means "everything". Returns the ids.
+        fn add_ale_filters(
+            &self,
+            app: Option<&str>,
+            loopback_only: bool,
+            permit: bool,
+            weight: u8,
+            label: &str,
+        ) -> Result<Vec<u64>, u32> {
+            let mut app_id: *mut FWP_BYTE_BLOB = std::ptr::null_mut();
+            if let Some(exe) = app {
+                let path_w = wide(exe);
+                let rc = unsafe { FwpmGetAppIdFromFileName0(PCWSTR(path_w.as_ptr()), &mut app_id) };
+                if rc != 0 || app_id.is_null() {
+                    return Err(rc);
+                }
+            }
+            let mut name = wide(label);
+            let layers: [GUID; 4] = [
+                FWPM_LAYER_ALE_AUTH_CONNECT_V4,
+                FWPM_LAYER_ALE_AUTH_CONNECT_V6,
+                FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V4,
+                FWPM_LAYER_ALE_AUTH_RECV_ACCEPT_V6,
+            ];
+            let mut ids = Vec::new();
+            let mut result = Ok(());
+            for layer in layers {
+                let mut conds: Vec<FWPM_FILTER_CONDITION0> = Vec::new();
+                if !app_id.is_null() {
+                    conds.push(FWPM_FILTER_CONDITION0 {
+                        fieldKey: FWPM_CONDITION_ALE_APP_ID,
+                        matchType: FWP_MATCH_EQUAL,
+                        conditionValue: FWP_CONDITION_VALUE0 {
+                            r#type: FWP_BYTE_BLOB_TYPE,
+                            Anonymous: FWP_CONDITION_VALUE0_0 { byteBlob: app_id },
+                        },
+                    });
+                }
+                if loopback_only {
+                    conds.push(FWPM_FILTER_CONDITION0 {
+                        fieldKey: FWPM_CONDITION_FLAGS,
+                        matchType: FWP_MATCH_FLAGS_ALL_SET,
+                        conditionValue: FWP_CONDITION_VALUE0 {
+                            r#type: FWP_UINT32,
+                            Anonymous: FWP_CONDITION_VALUE0_0 {
+                                uint32: FWP_CONDITION_FLAG_IS_LOOPBACK,
+                            },
+                        },
+                    });
+                }
+                let mut filter = FWPM_FILTER0 {
+                    displayData: FWPM_DISPLAY_DATA0 {
+                        name: PWSTR(name.as_mut_ptr()),
+                        description: PWSTR::null(),
+                    },
+                    layerKey: layer,
+                    weight: FWP_VALUE0 {
+                        r#type: FWP_UINT8,
+                        Anonymous: FWP_VALUE0_0 { uint8: weight },
+                    },
+                    numFilterConditions: conds.len() as u32,
+                    filterCondition: if conds.is_empty() {
+                        std::ptr::null_mut()
+                    } else {
+                        conds.as_mut_ptr()
+                    },
+                    action: FWPM_ACTION0 {
+                        r#type: if permit { FWP_ACTION_PERMIT } else { FWP_ACTION_BLOCK },
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                let mut id: u64 = 0;
+                let rc = unsafe { FwpmFilterAdd0(self.engine, &mut filter, None, Some(&mut id)) };
+                if rc != 0 {
+                    result = Err(rc);
+                    break;
+                }
+                ids.push(id);
+            }
+            if !app_id.is_null() {
+                unsafe {
+                    let mut p = app_id as *mut core::ffi::c_void;
+                    FwpmFreeMemory0(&mut p);
+                }
+            }
+            match result {
+                Ok(()) => Ok(ids),
+                Err(rc) => {
+                    self.unblock(&ids);
+                    Err(rc)
+                }
+            }
+        }
+
+        /// Firewall mode: block everything (lowest weight) ...
+        pub fn default_block(&self) -> Result<Vec<u64>, u32> {
+            let mut ids = self.add_ale_filters(None, false, false, FW_DEFAULT_WEIGHT, "Internet Control firewall: ask first")?;
+            // ... except loopback (local services talking to each other).
+            match self.add_ale_filters(None, true, true, FW_LOOPBACK_WEIGHT, "Internet Control firewall: loopback") {
+                Ok(more) => ids.extend(more),
+                Err(rc) => {
+                    self.unblock(&ids);
+                    return Err(rc);
+                }
+            }
+            Ok(ids)
+        }
+
+        /// Firewall mode: permit one allowed exe (beats the default
+        /// block, loses to a per-app hard block).
+        pub fn permit_exe(&self, exe_path: &str) -> Result<Vec<u64>, u32> {
+            self.add_ale_filters(Some(exe_path), false, true, FW_PERMIT_WEIGHT, "Internet Control firewall: allowed")
+        }
+
         pub fn unblock(&self, ids: &[u64]) {
             for id in ids {
                 unsafe {
@@ -257,6 +377,77 @@ mod win {
         (tcp, udp)
     }
 
+    /// Firewall filter weights (same sublayer as the per-app hard
+    /// blocks, which use 15 and always win).
+    const FW_DEFAULT_WEIGHT: u8 = 1;
+    const FW_PERMIT_WEIGHT: u8 = 10;
+    const FW_LOOPBACK_WEIGHT: u8 = 12;
+
+    /// Firewall filters currently in the WFP session.
+    #[derive(Default)]
+    struct FwApplied {
+        default_ids: Option<Vec<u64>>,
+        permits: HashMap<String, Vec<u64>>,
+        failed: HashMap<String, Instant>,
+    }
+
+    /// Bring the firewall filters in line with `crate::firewall`.
+    /// Permits go in BEFORE the default block, so turning the
+    /// firewall on never cuts allowed apps for a moment.
+    fn sync_firewall(wfp: &Wfp, fw: &mut FwApplied) {
+        crate::firewall::get().tick();
+        match crate::firewall::get().permit_set() {
+            None => {
+                if let Some(ids) = fw.default_ids.take() {
+                    wfp.unblock(&ids);
+                    crate::log::log("firewall: off, default block removed");
+                }
+                for (_, ids) in fw.permits.drain() {
+                    wfp.unblock(&ids);
+                }
+                fw.failed.clear();
+            }
+            Some(want) => {
+                let gone: Vec<String> = fw.permits.keys().filter(|k| !want.contains(*k)).cloned().collect();
+                for exe in gone {
+                    if let Some(ids) = fw.permits.remove(&exe) {
+                        wfp.unblock(&ids);
+                    }
+                }
+                for exe in &want {
+                    if fw.permits.contains_key(exe) {
+                        continue;
+                    }
+                    if let Some(t) = fw.failed.get(exe) {
+                        if t.elapsed() < Duration::from_secs(30) {
+                            continue;
+                        }
+                    }
+                    match wfp.permit_exe(exe) {
+                        Ok(ids) => {
+                            fw.permits.insert(exe.clone(), ids);
+                            fw.failed.remove(exe);
+                        }
+                        Err(rc) => {
+                            // Usually an exe that no longer exists.
+                            fw.failed.insert(exe.clone(), Instant::now());
+                            crate::log::log(&format!("firewall: permit for {exe} failed (error {rc})"));
+                        }
+                    }
+                }
+                if fw.default_ids.is_none() {
+                    match wfp.default_block() {
+                        Ok(ids) => {
+                            fw.default_ids = Some(ids);
+                            crate::log::log("firewall: on, default block added");
+                        }
+                        Err(rc) => crate::log::log(&format!("firewall: default block failed (error {rc})")),
+                    }
+                }
+            }
+        }
+    }
+
     pub fn run(wfp: Wfp, blocked: Arc<RwLock<HashSet<String>>>) {
         use windivert::prelude::*;
         let mut applied: HashMap<String, Vec<u64>> = HashMap::new();
@@ -264,7 +455,9 @@ mod win {
         let mut drop_handle: Option<DropHandle> = None;
         let mut drop_filter_now: Option<String> = None;
         let mut last_ports = Instant::now() - Duration::from_secs(10);
+        let mut fw = FwApplied::default();
         loop {
+            sync_firewall(&wfp, &mut fw);
             let want: HashSet<String> = blocked.read().map(|s| s.clone()).unwrap_or_default();
             // Unblocked apps: delete their filters.
             let gone: Vec<String> = applied.keys().filter(|k| !want.contains(*k)).cloned().collect();

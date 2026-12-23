@@ -1,4 +1,4 @@
-# Internet Control — Usage Meter (v1.0.2)
+# Internet Control — Usage Meter (v1.1.0)
 
 A Windows 10/11 (x64) internet usage meter written in Rust. It shows
 **real, precise upload and download** — including over PDAnet phone
@@ -16,6 +16,26 @@ per-app list with **Block / Unblock**, like NetLimiter.
 Next step: per-app speed limiting.
 
 ## What's new
+
+### v1.1.0
+- **Firewall (Connections tab):** turn on "Ask before new apps
+  connect" and any app that is not allowed yet is blocked and you are
+  asked: Allow, This time, or Block. No answer in 30 seconds = blocked
+  (asked again next launch). Apps seen while the firewall is off count
+  as allowed, so only genuinely new apps are asked about. svchost.exe
+  (DNS, DHCP, Windows Update) and loopback are always allowed. All
+  filters live in a dynamic WFP session: if Internet Control closes or
+  crashes, Windows removes them, so the internet is never left locked.
+- **Connections tab:** every app that connects is listed with when it
+  was last seen and its status, with Allow / Block / Unblock / Forget.
+- **Window remembers where it was** (and which view) and always stays
+  on a monitor that exists. Switching Minimal ⇄ full grows away from
+  the nearest screen edge, so a Minimal window on the right edge no
+  longer expands off-screen.
+- **Opacity in one place:** the drop icon in the title bar (both views)
+  opens the slider; scrolling the wheel over it changes it directly.
+- **Graph:** Y-axis speed labels, fuller fill under the lines, and the
+  data moved in the last 60 seconds.
 
 ### v1.0.2
 - **App icon:** the exe now carries its icon again, so Explorer,
@@ -70,7 +90,7 @@ log file next to the exe.
 
 ## Install
 
-1. Download `internet-control-v1.0.2-windows-x64.zip` from Releases.
+1. Download `internet-control-v1.1.0-windows-x64.zip` from Releases.
 2. Unzip it anywhere. **Keep these files together in one folder:**
    `internet-control.exe`, `WinDivert.dll`, `WinDivert64.sys`.
 3. Run `internet-control.exe` and accept the UAC prompt — WinDivert and

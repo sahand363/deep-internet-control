@@ -37,6 +37,16 @@ export struct UnknownRow {
     owner: string,
 }
 
+export struct FwRow {
+    key: string,
+    name: string,
+    path: string,
+    seen: string,
+    status: string,
+    code: int, // 0 allowed, 1 allowed once, 2 blocked, 3 waiting, 4 not allowed, 5 windows
+    initial: string,
+}
+
 export global Theme {
     in-out property <bool> dark: true;
     out property <color> bg: dark ? #0f1115 : #f4f5f8;
@@ -82,6 +92,30 @@ component IconButton inherits Rectangle {
         color: ta.has-hover && root.hover-color == Theme.danger ? white : (root.active ? Theme.accent : root.icon-color);
     }
     ta := TouchArea { clicked => { root.clicked(); } }
+}
+
+// Opacity: click to show the slider, or scroll the wheel over it (v1.1).
+component OpacityButton inherits Rectangle {
+    in-out property <float> value: 1.0;
+    in property <bool> active: false;
+    callback clicked;
+    callback changed(float);
+    width: 34px;
+    height: 30px;
+    border-radius: 6px;
+    background: ta.has-hover ? Theme.hover : (active ? Theme.surface2 : transparent);
+    Icon {
+        commands: "M12 3.5 C12 3.5 6 10.5 6 14.5 A6 6 0 0 0 18 14.5 C18 10.5 12 3.5 12 3.5 Z M9 15 A3 3 0 0 0 12 18";
+        color: root.active ? Theme.accent : Theme.muted;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+        scroll-event(e) => {
+            root.value = max(0.2, min(1.0, root.value + (e.delta-y > 0px ? 0.05 : -0.05)));
+            root.changed(root.value);
+            return accept;
+        }
+    }
 }
 
 // ---------------------------------------------------------------- small widgets
@@ -240,23 +274,28 @@ component Graph inherits Rectangle {
     in property <string> down-area;
     in property <string> up-area;
     in property <bool> grid: true;
+    // Y-axis labels, top to bottom: max, 3/4, 1/2, 1/4 (v1.1).
+    in property <string> y4;
+    in property <string> y3;
+    in property <string> y2;
+    in property <string> y1;
     clip: true;
     if root.grid: VerticalLayout {
         alignment: space-between;
-        for i in 4: Rectangle { height: 1px; background: Theme.border.with-alpha(0.6); }
+        for i in 5: Rectangle { height: 1px; background: Theme.border.with-alpha(0.6); }
     }
     Path {
         width: 100%; height: 100%;
         viewbox-width: 1000; viewbox-height: 100;
         commands: root.down-area;
-        fill: @linear-gradient(180deg, Theme.down.with-alpha(0.28) 0%, Theme.down.with-alpha(0.0) 100%);
+        fill: @linear-gradient(180deg, Theme.down.with-alpha(0.60) 0%, Theme.down.with-alpha(0.18) 100%);
         stroke-width: 0;
     }
     Path {
         width: 100%; height: 100%;
         viewbox-width: 1000; viewbox-height: 100;
         commands: root.up-area;
-        fill: @linear-gradient(180deg, Theme.up.with-alpha(0.22) 0%, Theme.up.with-alpha(0.0) 100%);
+        fill: @linear-gradient(180deg, Theme.up.with-alpha(0.50) 0%, Theme.up.with-alpha(0.14) 100%);
         stroke-width: 0;
     }
     Path {
@@ -264,7 +303,7 @@ component Graph inherits Rectangle {
         viewbox-width: 1000; viewbox-height: 100;
         commands: root.down-line;
         stroke: Theme.down;
-        stroke-width: 1.8px;
+        stroke-width: 2px;
         fill: transparent;
     }
     Path {
@@ -272,8 +311,17 @@ component Graph inherits Rectangle {
         viewbox-width: 1000; viewbox-height: 100;
         commands: root.up-line;
         stroke: Theme.up;
-        stroke-width: 1.8px;
+        stroke-width: 2px;
         fill: transparent;
+    }
+    if root.grid: Rectangle {
+        for i in 4: Text {
+            x: 4px;
+            y: parent.height * i / 4 + 3px;
+            text: i == 0 ? root.y4 : (i == 1 ? root.y3 : (i == 2 ? root.y2 : root.y1));
+            color: Theme.muted;
+            font-size: 10.5px;
+        }
     }
 }
 
@@ -347,6 +395,23 @@ export component AppWindow inherits Window {
     in property <bool> capture-ok;
     in property <string> top-note;
     in property <string> graph-scale;
+    in property <string> graph-y4;
+    in property <string> graph-y3;
+    in property <string> graph-y2;
+    in property <string> graph-y1;
+    in property <string> graph-total;
+    in-out property <bool> show-opacity: false;
+    // firewall / connections (v1.1)
+    in-out property <bool> fw-enabled: false;
+    in property <string> fw-note;
+    in property <[FwRow]> fw-rows;
+    in property <int> fw-waiting;
+    in property <bool> ask-visible: false;
+    in property <string> ask-key;
+    in property <string> ask-name;
+    in property <string> ask-path;
+    in property <int> ask-seconds;
+    in property <int> ask-queued;
     in property <string> down-line;
     in property <string> up-line;
     in property <string> down-area;
@@ -386,6 +451,9 @@ export component AppWindow inherits Window {
     callback identify-unknown();
     callback startup-changed(bool);
     callback opacity-changed(float);
+    callback fw-toggle(bool);
+    callback fw-decide(string, int); // 0 allow always, 1 allow once, 2 block, 3 unblock + allow
+    callback fw-forget(string);
 
     public function apply-scheme() {
         Palette.color-scheme = Theme.dark ? ColorScheme.dark : ColorScheme.light;
@@ -438,7 +506,8 @@ export component AppWindow inherits Window {
                     Icon { commands: root.i-up; color: Theme.up; stroke-width: 2.2px; width: 12px; height: 12px; y: 6px; }
                     Text { text: root.up-rate; color: Theme.text; font-size: 19px; font-weight: 400; }
                 }
-                IconButton { icon: root.pinned ? root.i-pin : root.i-pin; active: root.pinned; width: 26px; height: 24px; clicked => { root.pinned = !root.pinned; root.pin-changed(root.pinned); } }
+                OpacityButton { width: 26px; height: 24px; value <=> root.win-opacity; active: root.show-opacity; clicked => { root.show-opacity = !root.show-opacity; } changed(v) => { root.opacity-changed(v); } }
+                IconButton { icon: root.i-pin; active: root.pinned; width: 26px; height: 24px; clicked => { root.pinned = !root.pinned; root.pin-changed(root.pinned); } }
                 IconButton { icon: root.i-expand; width: 26px; height: 24px; clicked => { root.minimal = false; root.minimal-changed(false); } }
                 IconButton { icon: root.i-close; hover-color: Theme.danger; width: 26px; height: 24px; clicked => { root.close-window(); } }
             }
@@ -451,10 +520,12 @@ export component AppWindow inherits Window {
                 down-area: root.down-area;
                 up-area: root.up-area;
             }
-            HorizontalLayout {
-                spacing: 10px;
-                Text { text: root.ip-line; color: Theme.muted; font-size: 11px; overflow: elide; horizontal-stretch: 1; vertical-alignment: center; }
-                Slider { width: 70px; value <=> root.win-opacity; changed(v) => { root.opacity-changed(v); } }
+            if !root.show-opacity: Text { text: root.ip-line; color: Theme.muted; font-size: 11px; overflow: elide; vertical-alignment: center; }
+            if root.show-opacity: HorizontalLayout {
+                spacing: 8px;
+                Text { text: "Opacity"; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
+                Slider { horizontal-stretch: 1; value <=> root.win-opacity; changed(v) => { root.opacity-changed(v); } }
+                Text { text: round(root.win-opacity * 100) + "%"; color: Theme.muted; font-size: 11px; vertical-alignment: center; width: 32px; }
             }
         }
     }
@@ -490,6 +561,7 @@ export component AppWindow inherits Window {
                     Text { text: "Internet Control"; color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; }
                     Text { text: "v" + root.version; color: Theme.faint; font-size: 11.5px; vertical-alignment: center; }
                 }
+                VerticalLayout { alignment: center; OpacityButton { value <=> root.win-opacity; active: root.show-opacity; clicked => { root.show-opacity = !root.show-opacity; } changed(v) => { root.opacity-changed(v); } } }
                 VerticalLayout { alignment: center; IconButton { icon: Theme.dark ? root.i-sun : root.i-moon; clicked => { Theme.dark = !Theme.dark; root.apply-scheme(); root.theme-changed(Theme.dark); } } }
                 VerticalLayout { alignment: center; IconButton { icon: root.i-pin; active: root.pinned; clicked => { root.pinned = !root.pinned; root.pin-changed(root.pinned); } } }
                 VerticalLayout { alignment: center; IconButton { icon: root.i-shrink; clicked => { root.minimal = true; root.minimal-changed(true); } } }
@@ -498,6 +570,18 @@ export component AppWindow inherits Window {
                 VerticalLayout { alignment: center; IconButton { icon: root.win-max ? root.i-restore : root.i-max; width: 40px; clicked => { root.toggle-maximize(); } } }
                 VerticalLayout { alignment: center; IconButton { icon: root.i-close; width: 40px; hover-color: Theme.danger; clicked => { root.close-window(); } } }
             }
+        }
+
+        // ---- opacity row (v1.1): same button in both views
+        if root.show-opacity: HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-bottom: 8px;
+            spacing: 10px;
+            Text { text: "Opacity"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
+            Slider { horizontal-stretch: 1; value <=> root.win-opacity; changed(v) => { root.opacity-changed(v); } }
+            Text { text: round(root.win-opacity * 100) + "%"; color: Theme.text; font-size: 12px; vertical-alignment: center; width: 40px; }
+            Text { text: "Tip: scroll over the drop icon"; color: Theme.faint; font-size: 11px; vertical-alignment: center; }
         }
 
         // ---- tabs
@@ -509,6 +593,7 @@ export component AppWindow inherits Window {
                 Pill { text: "Overview"; selected: root.tab == 0; clicked => { root.tab = 0; } }
                 Pill { text: "Apps"; selected: root.tab == 1; clicked => { root.tab = 1; } }
                 Pill { text: "Adapters"; selected: root.tab == 2; clicked => { root.tab = 2; } }
+                Pill { text: root.fw-waiting > 0 ? "Connections (" + root.fw-waiting + ")" : "Connections"; selected: root.tab == 3; clicked => { root.tab = 3; } }
             }
             Rectangle { horizontal-stretch: 1; }
             Text { text: root.ip-line; color: Theme.muted; font-size: 12px; vertical-alignment: center; overflow: elide; }
@@ -551,13 +636,18 @@ export component AppWindow inherits Window {
                             spacing: 10px;
                             HorizontalLayout {
                                 spacing: 14px;
-                                Text { text: "Last 60 seconds"; color: Theme.text; font-size: 13px; font-weight: 600; horizontal-stretch: 1; }
+                                Text { text: "Last 60 seconds"; color: Theme.text; font-size: 13px; font-weight: 600; }
+                                Text { text: root.graph-total; color: Theme.muted; font-size: 11.5px; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
                                 HorizontalLayout { spacing: 5px; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Theme.down; y: 5px; } Text { text: "Download"; color: Theme.muted; font-size: 11.5px; } }
                                 HorizontalLayout { spacing: 5px; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: Theme.up; y: 5px; } Text { text: "Upload"; color: Theme.muted; font-size: 11.5px; } }
                                 Text { text: root.graph-scale; color: Theme.faint; font-size: 11.5px; }
                             }
                             Graph {
                                 vertical-stretch: 1;
+                                y4: root.graph-y4;
+                                y3: root.graph-y3;
+                                y2: root.graph-y2;
+                                y1: root.graph-y1;
                                 down-line: root.down-line;
                                 up-line: root.up-line;
                                 down-area: root.down-area;
@@ -591,9 +681,6 @@ export component AppWindow inherits Window {
                     HorizontalLayout {
                         spacing: 10px;
                         Text { text: root.status-line; color: Theme.faint; font-size: 11.5px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                        Text { text: "Opacity"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
-                        Slider { width: 110px; value <=> root.win-opacity; changed(v) => { root.opacity-changed(v); } }
-                        Rectangle { width: 8px; }
                         Text { text: "Start with Windows"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
                         VerticalLayout { alignment: center; Toggle { checked <=> root.run-on-startup; toggled(v) => { root.startup-changed(v); } } }
                     }
@@ -757,6 +844,110 @@ export component AppWindow inherits Window {
                 if root.block-note != "": Text { text: root.block-note; color: Theme.muted; font-size: 11.5px; wrap: word-wrap; }
             }
 
+            // ===== Connections (v1.1)
+            if root.tab == 3: VerticalLayout {
+                padding: 16px;
+                padding-top: 4px;
+                spacing: 10px;
+                Card {
+                    height: 64px;
+                    HorizontalLayout {
+                        padding-left: 16px; padding-right: 16px;
+                        spacing: 12px;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 2px;
+                            Text { text: "Ask before new apps connect"; color: Theme.text; font-size: 13px; font-weight: 600; }
+                            Text {
+                                text: root.fw-enabled
+                                    ? "On: an app that is not allowed is blocked and you are asked. No answer in 30 s = blocked."
+                                    : "Off: nothing is blocked by the firewall. Every app that connects is listed here.";
+                                color: Theme.muted; font-size: 11.5px; overflow: elide;
+                            }
+                        }
+                        VerticalLayout { alignment: center; Toggle { checked <=> root.fw-enabled; toggled(v) => { root.fw-toggle(v); } } }
+                    }
+                }
+                if root.fw-note != "": Text { text: root.fw-note; color: Theme.danger; font-size: 11.5px; wrap: word-wrap; }
+                Card {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        Rectangle {
+                            height: 36px;
+                            HorizontalLayout {
+                                padding-left: 16px; padding-right: 16px;
+                                spacing: 10px;
+                                Text { horizontal-stretch: 1; text: "Application"; color: Theme.muted; font-size: 11.5px; font-weight: 600; vertical-alignment: center; }
+                                Text { width: 90px; text: "Last seen"; color: Theme.muted; font-size: 11.5px; font-weight: 600; horizontal-alignment: right; vertical-alignment: center; }
+                                Text { width: 120px; text: "Status"; color: Theme.muted; font-size: 11.5px; font-weight: 600; vertical-alignment: center; }
+                                Rectangle { width: 150px; }
+                            }
+                            Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
+                        }
+                        if root.fw-rows.length == 0: Text {
+                            vertical-stretch: 1;
+                            text: "No app has connected yet.";
+                            color: Theme.faint; font-size: 12px;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                        ListView {
+                            vertical-stretch: 1;
+                            for r in root.fw-rows: Rectangle {
+                                height: 50px;
+                                background: r.code == 3 ? Theme.accent.with-alpha(0.10) : (fta.has-hover ? Theme.hover.with-alpha(0.6) : transparent);
+                                fta := TouchArea {}
+                                HorizontalLayout {
+                                    padding-left: 16px; padding-right: 16px;
+                                    spacing: 10px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 30px; height: 30px; border-radius: 8px;
+                                            background: r.code == 2 || r.code == 4 ? Theme.danger.with-alpha(0.15) : Theme.accent.with-alpha(0.14);
+                                            Text { text: r.initial; color: r.code == 2 || r.code == 4 ? Theme.danger : Theme.accent; font-size: 13px; font-weight: 700; }
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 1px;
+                                        Text { text: r.name; color: Theme.text; font-size: 13px; font-weight: 500; overflow: elide; }
+                                        Text { text: r.path; color: Theme.faint; font-size: 11px; overflow: elide; }
+                                    }
+                                    Text { width: 90px; text: r.seen; color: Theme.muted; font-size: 11.5px; horizontal-alignment: right; vertical-alignment: center; }
+                                    VerticalLayout {
+                                        width: 120px;
+                                        alignment: center;
+                                        Rectangle {
+                                            height: 20px;
+                                            width: st.preferred-width + 14px;
+                                            border-radius: 5px;
+                                            background: (r.code == 2 || r.code == 4 ? Theme.danger : (r.code == 3 ? Theme.accent : (r.code == 5 ? Theme.faint : Theme.ok))).with-alpha(0.15);
+                                            st := Text {
+                                                text: r.status;
+                                                color: r.code == 2 || r.code == 4 ? Theme.danger : (r.code == 3 ? Theme.accent : (r.code == 5 ? Theme.muted : Theme.ok));
+                                                font-size: 10.5px; font-weight: 700;
+                                            }
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        width: 150px;
+                                        spacing: 6px;
+                                        alignment: end;
+                                        if r.code == 2: VerticalLayout { alignment: center; Button { text: "Unblock"; tint: Theme.ok; clicked => { root.fw-decide(r.key, 3); } } }
+                                        if r.code == 1 || r.code == 3 || r.code == 4: VerticalLayout { alignment: center; Button { text: "Allow"; tint: Theme.ok; clicked => { root.fw-decide(r.key, 0); } } }
+                                        if r.code != 2 && r.code != 5: VerticalLayout { alignment: center; Button { text: "Block"; tint: Theme.danger; clicked => { root.fw-decide(r.key, 2); } } }
+                                        if r.code != 3 && r.code != 5: VerticalLayout { alignment: center; IconButton { icon: root.i-close; width: 26px; height: 24px; clicked => { root.fw-forget(r.key); } } }
+                                    }
+                                }
+                                Rectangle { y: parent.height - 1px; height: 1px; x: 16px; width: parent.width - 32px; background: Theme.border.with-alpha(0.5); }
+                            }
+                        }
+                    }
+                }
+            }
+
             // ===== Adapters
             if root.tab == 2: VerticalLayout {
                 padding: 16px;
@@ -817,6 +1008,42 @@ export component AppWindow inherits Window {
                         }
                         Text { text: root.diagnostics; color: Theme.muted; font-size: 11px; font-family: "Consolas"; wrap: word-wrap; vertical-stretch: 1; overflow: elide; }
                     }
+                }
+            }
+        }
+    }
+
+    // ---- firewall question (v1.1), on top of both views
+    if root.ask-visible: Rectangle {
+        background: #00000080;
+        TouchArea {}
+        Rectangle {
+            width: min(parent.width - 16px, 440px);
+            height: min(parent.height - 16px, root.minimal ? 128px : 168px);
+            background: Theme.surface;
+            border-radius: 12px;
+            border-width: 1px;
+            border-color: Theme.accent;
+            clip: true;
+            VerticalLayout {
+                padding: root.minimal ? 8px : 16px;
+                spacing: root.minimal ? 4px : 8px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text { text: "New app wants internet"; color: Theme.accent; font-size: 11px; font-weight: 700; horizontal-stretch: 1; vertical-alignment: center; }
+                    Text {
+                        text: "Blocks in " + root.ask-seconds + " s" + (root.ask-queued > 0 ? "  ·  " + root.ask-queued + " more" : "");
+                        color: Theme.muted; font-size: 11px; vertical-alignment: center;
+                    }
+                }
+                Text { text: root.ask-name; color: Theme.text; font-size: root.minimal ? 13px : 16px; font-weight: 600; overflow: elide; }
+                Text { text: root.ask-path; color: Theme.faint; font-size: 11px; overflow: elide; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: end;
+                    Button { text: "Block"; tint: Theme.danger; clicked => { root.fw-decide(root.ask-key, 2); } }
+                    Button { text: "This time"; clicked => { root.fw-decide(root.ask-key, 1); } }
+                    Button { text: "Allow"; solid: true; tint: Theme.ok; clicked => { root.fw-decide(root.ask-key, 0); } }
                 }
             }
         }

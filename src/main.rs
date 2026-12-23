@@ -25,6 +25,7 @@ mod adapters;
 mod blocker;
 mod capture;
 mod connections;
+mod firewall;
 mod log;
 mod meter;
 mod opacity;
@@ -47,6 +48,15 @@ fn main() {
     log::log(&format!("Internet Control v{} started", env!("CARGO_PKG_VERSION")));
     let store = store::Store::load();
     let shared = Arc::new(state::Shared::new(store));
+    {
+        let s = shared.store.lock().unwrap_or_else(|e| e.into_inner());
+        firewall::get().init(
+            s.config.firewall_enabled,
+            &s.config.firewall_allowed,
+            &s.config.firewall_apps,
+            shared.blocked.clone(),
+        );
+    }
 
     // Sampler thread: WinDivert capture + 100 ms batches.
     let (tx, rx) = mpsc::channel();
@@ -73,9 +83,6 @@ fn main() {
     }
 
     log::log("window closed, saving config and exiting");
-    shared
-        .store
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .save();
+    let mut store = shared.store.lock().unwrap_or_else(|e| e.into_inner());
+    store.save();
 }
