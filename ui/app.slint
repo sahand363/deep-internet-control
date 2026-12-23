@@ -190,30 +190,25 @@ component CheckBox inherits Rectangle {
     TouchArea { clicked => { root.toggled(!root.checked); } }
 }
 
-// Vertical opacity slider, always visible on the right edge (v1.1.1).
+// Vertical opacity slider, always visible on the right edge (v1.1.1;
+// v1.1.2: no drop icon, 76px tall so it fits the minimal view).
 // Same size in both views. Drag, click or scroll the wheel over it.
 component OpacityStrip inherits Rectangle {
     in-out property <float> value: 1.0;
     callback changed(float);
     property <float> minimum: 0.2;
     property <float> maximum: 1.0;
-    property <length> track: 84px;
+    property <length> track: 62px;
     property <length> knob: 14px;
     property <float> frac: (value - minimum) / (maximum - minimum);
     width: 24px;
-    height: track + 34px;
+    height: track + 14px;
     function set(v: float) {
         root.value = max(root.minimum, min(root.maximum, v));
         root.changed(root.value);
     }
-    Icon {
-        y: 0;
-        width: 14px; height: 14px;
-        commands: "M12 3.5 C12 3.5 6 10.5 6 14.5 A6 6 0 0 0 18 14.5 C18 10.5 12 3.5 12 3.5 Z";
-        color: Theme.muted;
-    }
     Rectangle {
-        y: 18px;
+        y: 0;
         width: 24px;
         height: root.track;
         Rectangle { x: (parent.width - 4px) / 2; width: 4px; border-radius: 2px; background: Theme.surface2; }
@@ -244,7 +239,7 @@ component OpacityStrip inherits Rectangle {
         }
     }
     Text {
-        y: root.track + 20px;
+        y: root.track + 2px;
         width: 24px;
         text: round(root.value * 100) + "%";
         color: Theme.muted;
@@ -274,6 +269,14 @@ component Graph inherits Rectangle {
     in property <string> y2;
     in property <string> y1;
     in property <length> label-size: 10.5px;
+    // v1.1.2: the paths are drawn in this graph's own pixel size, so
+    // Slint never letterboxes them (that left empty bands top and bottom).
+    in property <float> vw: 1000;
+    in property <float> vh: 100;
+    callback resized(float, float);
+    init => { root.resized(root.width / 1px, root.height / 1px); }
+    changed width => { root.resized(root.width / 1px, root.height / 1px); }
+    changed height => { root.resized(root.width / 1px, root.height / 1px); }
     clip: true;
     if root.grid: VerticalLayout {
         alignment: space-between;
@@ -281,32 +284,32 @@ component Graph inherits Rectangle {
     }
     Path {
         width: 100%; height: 100%;
-        viewbox-width: 1000; viewbox-height: 100;
+        viewbox-width: root.vw; viewbox-height: root.vh;
         commands: root.down-area;
         fill: @linear-gradient(180deg, Theme.down.with-alpha(0.80) 0%, Theme.down.with-alpha(0.32) 100%);
         stroke-width: 0;
     }
     Path {
         width: 100%; height: 100%;
-        viewbox-width: 1000; viewbox-height: 100;
+        viewbox-width: root.vw; viewbox-height: root.vh;
         commands: root.up-area;
         fill: @linear-gradient(180deg, Theme.up.with-alpha(0.70) 0%, Theme.up.with-alpha(0.26) 100%);
         stroke-width: 0;
     }
     Path {
         width: 100%; height: 100%;
-        viewbox-width: 1000; viewbox-height: 100;
+        viewbox-width: root.vw; viewbox-height: root.vh;
         commands: root.down-line;
         stroke: Theme.down;
-        stroke-width: 2.6px;
+        stroke-width: 1.4px;
         fill: transparent;
     }
     Path {
         width: 100%; height: 100%;
-        viewbox-width: 1000; viewbox-height: 100;
+        viewbox-width: root.vw; viewbox-height: root.vh;
         commands: root.up-line;
         stroke: Theme.up;
-        stroke-width: 2.6px;
+        stroke-width: 1.4px;
         fill: transparent;
     }
     if root.grid: Rectangle {
@@ -390,6 +393,8 @@ export component AppWindow inherits Window {
     in property <bool> capture-ok;
     in property <string> top-note;
     in property <string> graph-scale;
+    in-out property <float> graph-w: 1000;
+    in-out property <float> graph-h: 100;
     in property <string> graph-y4;
     in property <string> graph-y3;
     in property <string> graph-y2;
@@ -513,6 +518,9 @@ export component AppWindow inherits Window {
                         vertical-stretch: 1;
                         min-height: 40px;
                         label-size: 9px;
+                        vw: root.graph-w;
+                        vh: root.graph-h;
+                        resized(w, h) => { root.graph-w = w; root.graph-h = h; }
                         y4: root.graph-y4;
                         y3: root.graph-y3;
                         y2: root.graph-y2;
@@ -639,6 +647,9 @@ export component AppWindow inherits Window {
                             }
                             Graph {
                                 vertical-stretch: 1;
+                                vw: root.graph-w;
+                                vh: root.graph-h;
+                                resized(w, h) => { root.graph-w = w; root.graph-h = h; }
                                 y4: root.graph-y4;
                                 y3: root.graph-y3;
                                 y2: root.graph-y2;

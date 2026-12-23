@@ -1,6 +1,6 @@
 [package]
 name = "internet-control"
-version = "1.1.1"
+version = "1.1.2"
 edition = "2021"
 description = "Internet Control v1.0 - precise Windows internet usage meter (works over PDAnet tethering + VPN). Sniff-only WinDivert packet counting with per-app traffic, WFP per-app blocking, native Slint UI."
 license = "MIT"

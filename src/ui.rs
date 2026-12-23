@@ -53,21 +53,22 @@ pub fn downsample(values: &[f64], points: usize) -> Vec<f64> {
         .collect()
 }
 
-/// SVG path commands for one series in a 1000x100 viewbox, plus the
+/// SVG path commands for one series in a w x h viewbox (the graph's own
+/// size in pixels, so Slint does not letterbox it; v1.1.2), plus the
 /// closed area under it. The series is right-aligned (newest at the
 /// right edge) over `slots` slots.
-pub fn series_paths(values: &[f64], max: f64, slots: usize) -> (String, String) {
-    let flat = "M 0 100 L 1000 100".to_string();
+pub fn series_paths(values: &[f64], max: f64, slots: usize, w: f64, h: f64) -> (String, String) {
+    let flat = format!("M 0 {h} L {w} {h}");
     if values.len() < 2 || slots < 2 {
-        return (flat.clone(), "M 0 100 L 1000 100 L 1000 100 Z".to_string());
+        return (flat.clone(), format!("M 0 {h} L {w} {h} L {w} {h} Z"));
     }
-    let step = 1000.0 / (slots - 1) as f64;
+    let step = w / (slots - 1) as f64;
     let start = (slots - values.len()) as f64 * step;
     let pts: Vec<(f64, f64)> = values
         .iter()
         .enumerate()
         .map(|(i, v)| {
-            let y = 100.0 - (v / max).clamp(0.0, 1.0) * 96.0;
+            let y = h - (v / max).clamp(0.0, 1.0) * h * 0.96;
             (start + i as f64 * step, y)
         })
         .collect();
@@ -75,7 +76,7 @@ pub fn series_paths(values: &[f64], max: f64, slots: usize) -> (String, String) 
     for (x, y) in &pts[1..] {
         line.push_str(&format!(" L {x:.1} {y:.1}"));
     }
-    let area = format!("{line} L {:.1} 100 L {:.1} 100 Z", pts[pts.len() - 1].0, pts[0].0);
+    let area = format!("{line} L {:.1} {h} L {:.1} {h} Z", pts[pts.len() - 1].0, pts[0].0);
     (line, area)
 }
 
@@ -799,9 +800,13 @@ fn refresh(
     let u: Vec<f64> = st.rates.graph.iter().map(|p| p.1).collect();
     let peak = d.iter().chain(u.iter()).fold(0.0f64, |m, &v| m.max(v));
     // PolNet: never scale below 16 KB/s, so idle noise stays flat.
-    let max = nice_ceiling(peak.max(16.0 * 1024.0));
-    let (dl, da) = series_paths(&d, max, slots);
-    let (ul, ua) = series_paths(&u, max, slots);
+    // v1.1.2: the highest point of the last 60 s sits at the top, so the
+    // graph always uses its full height (floor 2 KB/s for idle noise).
+    let max = peak.max(2.0 * 1024.0);
+    let gw = (ui.get_graph_w() as f64).max(10.0);
+    let gh = (ui.get_graph_h() as f64).max(10.0);
+    let (dl, da) = series_paths(&d, max, slots, gw, gh);
+    let (ul, ua) = series_paths(&u, max, slots, gw, gh);
     ui.set_down_line(dl.into());
     ui.set_down_area(da.into());
     ui.set_up_line(ul.into());
@@ -944,12 +949,12 @@ mod tests {
 
     #[test]
     fn series_paths_are_right_aligned_and_closed() {
-        let (line, area) = series_paths(&[0.0, 50.0, 100.0], 100.0, 3);
+        let (line, area) = series_paths(&[0.0, 50.0, 100.0], 100.0, 3, 1000.0, 100.0);
         assert_eq!(line, "M 0.0 100.0 L 500.0 52.0 L 1000.0 4.0");
         assert!(area.ends_with("L 1000.0 100 L 0.0 100 Z"));
-        let (line, _) = series_paths(&[1.0, 1.0], 1.0, 4);
+        let (line, _) = series_paths(&[1.0, 1.0], 1.0, 4, 1000.0, 100.0);
         assert!(line.starts_with("M 666.7"));
-        let (flat, _) = series_paths(&[], 1.0, 10);
+        let (flat, _) = series_paths(&[], 1.0, 10, 1000.0, 100.0);
         assert_eq!(flat, "M 0 100 L 1000 100");
     }
 
