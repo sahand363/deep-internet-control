@@ -15,7 +15,7 @@ use crate::state::{AdapterSelection, AppView, BlockState, Shared, SortMode, Stat
 slint::include_modules!();
 
 const NORMAL_SIZE: (f32, f32) = (960.0, 660.0);
-const MINIMAL_SIZE: (f32, f32) = (340.0, 150.0);
+const MINIMAL_SIZE: (f32, f32) = (310.0, 132.0);
 
 // ------------------------------------------------------------------ pure helpers
 
@@ -67,7 +67,7 @@ pub fn series_paths(values: &[f64], max: f64, slots: usize) -> (String, String) 
         .iter()
         .enumerate()
         .map(|(i, v)| {
-            let y = 100.0 - (v / max).clamp(0.0, 1.0) * 92.0;
+            let y = 100.0 - (v / max).clamp(0.0, 1.0) * 96.0;
             (start + i as f64 * step, y)
         })
         .collect();
@@ -945,7 +945,7 @@ mod tests {
     #[test]
     fn series_paths_are_right_aligned_and_closed() {
         let (line, area) = series_paths(&[0.0, 50.0, 100.0], 100.0, 3);
-        assert_eq!(line, "M 0.0 100.0 L 500.0 54.0 L 1000.0 8.0");
+        assert_eq!(line, "M 0.0 100.0 L 500.0 52.0 L 1000.0 4.0");
         assert!(area.ends_with("L 1000.0 100 L 0.0 100 Z"));
         let (line, _) = series_paths(&[1.0, 1.0], 1.0, 4);
         assert!(line.starts_with("M 666.7"));

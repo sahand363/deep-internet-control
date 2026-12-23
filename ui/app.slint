@@ -57,8 +57,8 @@ export global Theme {
     out property <color> text: dark ? #e9ecf2 : #161a22;
     out property <color> muted: dark ? #8a93a6 : #6b7385;
     out property <color> faint: dark ? #5b6376 : #9aa1b0;
-    out property <color> down: #34d399; // PolNet green
-    out property <color> up: #f87171; // PolNet red
+    out property <color> down: #12e07c; // PolNet green, stronger (v1.1.1)
+    out property <color> up: #ff4242; // PolNet red, stronger (v1.1.1)
     out property <color> danger: #ff5d6c;
     out property <color> ok: #3ccf8e;
     out property <color> accent: #6f8cff;
@@ -92,30 +92,6 @@ component IconButton inherits Rectangle {
         color: ta.has-hover && root.hover-color == Theme.danger ? white : (root.active ? Theme.accent : root.icon-color);
     }
     ta := TouchArea { clicked => { root.clicked(); } }
-}
-
-// Opacity: click to show the slider, or scroll the wheel over it (v1.1).
-component OpacityButton inherits Rectangle {
-    in-out property <float> value: 1.0;
-    in property <bool> active: false;
-    callback clicked;
-    callback changed(float);
-    width: 34px;
-    height: 30px;
-    border-radius: 6px;
-    background: ta.has-hover ? Theme.hover : (active ? Theme.surface2 : transparent);
-    Icon {
-        commands: "M12 3.5 C12 3.5 6 10.5 6 14.5 A6 6 0 0 0 18 14.5 C18 10.5 12 3.5 12 3.5 Z M9 15 A3 3 0 0 0 12 18";
-        color: root.active ? Theme.accent : Theme.muted;
-    }
-    ta := TouchArea {
-        clicked => { root.clicked(); }
-        scroll-event(e) => {
-            root.value = max(0.2, min(1.0, root.value + (e.delta-y > 0px ? 0.05 : -0.05)));
-            root.changed(root.value);
-            return accept;
-        }
-    }
 }
 
 // ---------------------------------------------------------------- small widgets
@@ -214,48 +190,66 @@ component CheckBox inherits Rectangle {
     TouchArea { clicked => { root.toggled(!root.checked); } }
 }
 
-component Slider inherits Rectangle {
-    in property <float> minimum: 0.2;
-    in property <float> maximum: 1.0;
+// Vertical opacity slider, always visible on the right edge (v1.1.1).
+// Same size in both views. Drag, click or scroll the wheel over it.
+component OpacityStrip inherits Rectangle {
     in-out property <float> value: 1.0;
     callback changed(float);
-    height: 18px;
-    min-width: 80px;
+    property <float> minimum: 0.2;
+    property <float> maximum: 1.0;
+    property <length> track: 84px;
     property <length> knob: 14px;
     property <float> frac: (value - minimum) / (maximum - minimum);
-    Rectangle {
-        y: (parent.height - 4px) / 2;
-        height: 4px;
-        border-radius: 2px;
-        background: Theme.surface2;
+    width: 24px;
+    height: track + 34px;
+    function set(v: float) {
+        root.value = max(root.minimum, min(root.maximum, v));
+        root.changed(root.value);
+    }
+    Icon {
+        y: 0;
+        width: 14px; height: 14px;
+        commands: "M12 3.5 C12 3.5 6 10.5 6 14.5 A6 6 0 0 0 18 14.5 C18 10.5 12 3.5 12 3.5 Z";
+        color: Theme.muted;
     }
     Rectangle {
-        x: 0;
-        y: (parent.height - 4px) / 2;
-        height: 4px;
-        width: (root.width - root.knob) * root.frac + root.knob / 2;
-        border-radius: 2px;
-        background: Theme.accent;
-    }
-    Rectangle {
-        x: (root.width - root.knob) * root.frac;
-        y: (parent.height - root.knob) / 2;
-        width: root.knob;
-        height: root.knob;
-        border-radius: root.knob / 2;
-        background: white;
-        drop-shadow-blur: 3px;
-        drop-shadow-color: #00000050;
-    }
-    ta := TouchArea {
-        function set-from(px: length) {
-            root.value = max(root.minimum, min(root.maximum, root.minimum + (px - root.knob / 2) / (root.width - root.knob) * (root.maximum - root.minimum)));
-            root.changed(root.value);
+        y: 18px;
+        width: 24px;
+        height: root.track;
+        Rectangle { x: (parent.width - 4px) / 2; width: 4px; border-radius: 2px; background: Theme.surface2; }
+        Rectangle {
+            x: (parent.width - 4px) / 2;
+            width: 4px;
+            y: (parent.height - root.knob) * (1 - root.frac) + root.knob / 2;
+            height: parent.height - self.y;
+            border-radius: 2px;
+            background: Theme.accent;
         }
-        pointer-event(e) => {
-            if (e.kind == PointerEventKind.down) { self.set-from(self.mouse-x); }
+        Rectangle {
+            x: (parent.width - root.knob) / 2;
+            y: (parent.height - root.knob) * (1 - root.frac);
+            width: root.knob; height: root.knob;
+            border-radius: root.knob / 2;
+            background: white;
+            drop-shadow-blur: 3px;
+            drop-shadow-color: #00000050;
         }
-        moved => { if (self.pressed) { self.set-from(self.mouse-x); } }
+        ta := TouchArea {
+            function set-from(py: length) {
+                root.set(root.minimum + (1 - (py - root.knob / 2) / (root.track - root.knob)) * (root.maximum - root.minimum));
+            }
+            pointer-event(e) => { if (e.kind == PointerEventKind.down) { self.set-from(self.mouse-y); } }
+            moved => { if (self.pressed) { self.set-from(self.mouse-y); } }
+            scroll-event(e) => { root.set(root.value + (e.delta-y > 0px ? 0.05 : -0.05)); return accept; }
+        }
+    }
+    Text {
+        y: root.track + 20px;
+        width: 24px;
+        text: round(root.value * 100) + "%";
+        color: Theme.muted;
+        font-size: 9.5px;
+        horizontal-alignment: center;
     }
 }
 
@@ -279,6 +273,7 @@ component Graph inherits Rectangle {
     in property <string> y3;
     in property <string> y2;
     in property <string> y1;
+    in property <length> label-size: 10.5px;
     clip: true;
     if root.grid: VerticalLayout {
         alignment: space-between;
@@ -288,14 +283,14 @@ component Graph inherits Rectangle {
         width: 100%; height: 100%;
         viewbox-width: 1000; viewbox-height: 100;
         commands: root.down-area;
-        fill: @linear-gradient(180deg, Theme.down.with-alpha(0.60) 0%, Theme.down.with-alpha(0.18) 100%);
+        fill: @linear-gradient(180deg, Theme.down.with-alpha(0.80) 0%, Theme.down.with-alpha(0.32) 100%);
         stroke-width: 0;
     }
     Path {
         width: 100%; height: 100%;
         viewbox-width: 1000; viewbox-height: 100;
         commands: root.up-area;
-        fill: @linear-gradient(180deg, Theme.up.with-alpha(0.50) 0%, Theme.up.with-alpha(0.14) 100%);
+        fill: @linear-gradient(180deg, Theme.up.with-alpha(0.70) 0%, Theme.up.with-alpha(0.26) 100%);
         stroke-width: 0;
     }
     Path {
@@ -303,7 +298,7 @@ component Graph inherits Rectangle {
         viewbox-width: 1000; viewbox-height: 100;
         commands: root.down-line;
         stroke: Theme.down;
-        stroke-width: 2px;
+        stroke-width: 2.6px;
         fill: transparent;
     }
     Path {
@@ -311,7 +306,7 @@ component Graph inherits Rectangle {
         viewbox-width: 1000; viewbox-height: 100;
         commands: root.up-line;
         stroke: Theme.up;
-        stroke-width: 2px;
+        stroke-width: 2.6px;
         fill: transparent;
     }
     if root.grid: Rectangle {
@@ -320,7 +315,7 @@ component Graph inherits Rectangle {
             y: parent.height * i / 4 + 3px;
             text: i == 0 ? root.y4 : (i == 1 ? root.y3 : (i == 2 ? root.y2 : root.y1));
             color: Theme.muted;
-            font-size: 10.5px;
+            font-size: root.label-size;
         }
     }
 }
@@ -372,7 +367,7 @@ export component AppWindow inherits Window {
     default-font-family: "Segoe UI";
     default-font-size: 13px;
     min-width: root.minimal ? 260px : 560px;
-    min-height: root.minimal ? 120px : 420px;
+    min-height: root.minimal ? 112px : 420px;
     always-on-top: root.pinned;
 
     // ---- state from Rust
@@ -400,7 +395,6 @@ export component AppWindow inherits Window {
     in property <string> graph-y2;
     in property <string> graph-y1;
     in property <string> graph-total;
-    in-out property <bool> show-opacity: false;
     // firewall / connections (v1.1)
     in-out property <bool> fw-enabled: false;
     in property <string> fw-note;
@@ -489,43 +483,52 @@ export component AppWindow inherits Window {
             double-clicked => { root.minimal = false; root.minimal-changed(false); }
         }
         VerticalLayout {
-            padding: 12px;
-            padding-top: 8px;
-            spacing: 6px;
+            padding: 8px;
+            padding-top: 4px;
+            padding-right: 4px;
+            spacing: 3px;
             HorizontalLayout {
                 spacing: 4px;
                 HorizontalLayout {
-                    spacing: 6px;
+                    spacing: 5px;
                     alignment: start;
-                    Icon { commands: root.i-down; color: Theme.down; stroke-width: 2.2px; width: 12px; height: 12px; y: 6px; }
-                    Text { text: root.down-rate; color: Theme.text; font-size: 19px; font-weight: 400; }
+                    Icon { commands: root.i-down; color: Theme.down; stroke-width: 2.4px; width: 12px; height: 12px; y: 6px; }
+                    Text { text: root.down-rate; color: Theme.text; font-size: 17px; font-weight: 400; }
                 }
                 HorizontalLayout {
-                    spacing: 6px;
+                    spacing: 5px;
                     alignment: start;
-                    Icon { commands: root.i-up; color: Theme.up; stroke-width: 2.2px; width: 12px; height: 12px; y: 6px; }
-                    Text { text: root.up-rate; color: Theme.text; font-size: 19px; font-weight: 400; }
+                    Icon { commands: root.i-up; color: Theme.up; stroke-width: 2.4px; width: 12px; height: 12px; y: 6px; }
+                    Text { text: root.up-rate; color: Theme.text; font-size: 17px; font-weight: 400; }
                 }
-                OpacityButton { width: 26px; height: 24px; value <=> root.win-opacity; active: root.show-opacity; clicked => { root.show-opacity = !root.show-opacity; } changed(v) => { root.opacity-changed(v); } }
-                IconButton { icon: root.i-pin; active: root.pinned; width: 26px; height: 24px; clicked => { root.pinned = !root.pinned; root.pin-changed(root.pinned); } }
-                IconButton { icon: root.i-expand; width: 26px; height: 24px; clicked => { root.minimal = false; root.minimal-changed(false); } }
-                IconButton { icon: root.i-close; hover-color: Theme.danger; width: 26px; height: 24px; clicked => { root.close-window(); } }
+                IconButton { icon: root.i-pin; active: root.pinned; width: 24px; height: 24px; clicked => { root.pinned = !root.pinned; root.pin-changed(root.pinned); } }
+                IconButton { icon: root.i-expand; width: 24px; height: 24px; clicked => { root.minimal = false; root.minimal-changed(false); } }
+                IconButton { icon: root.i-close; hover-color: Theme.danger; width: 24px; height: 24px; clicked => { root.close-window(); } }
             }
-            Graph {
-                vertical-stretch: 1;
-                min-height: 34px;
-                grid: false;
-                down-line: root.down-line;
-                up-line: root.up-line;
-                down-area: root.down-area;
-                up-area: root.up-area;
-            }
-            if !root.show-opacity: Text { text: root.ip-line; color: Theme.muted; font-size: 11px; overflow: elide; vertical-alignment: center; }
-            if root.show-opacity: HorizontalLayout {
-                spacing: 8px;
-                Text { text: "Opacity"; color: Theme.muted; font-size: 11px; vertical-alignment: center; }
-                Slider { horizontal-stretch: 1; value <=> root.win-opacity; changed(v) => { root.opacity-changed(v); } }
-                Text { text: round(root.win-opacity * 100) + "%"; color: Theme.muted; font-size: 11px; vertical-alignment: center; width: 32px; }
+            HorizontalLayout {
+                spacing: 4px;
+                VerticalLayout {
+                    spacing: 2px;
+                    Graph {
+                        vertical-stretch: 1;
+                        min-height: 40px;
+                        label-size: 9px;
+                        y4: root.graph-y4;
+                        y3: root.graph-y3;
+                        y2: root.graph-y2;
+                        y1: root.graph-y1;
+                        down-line: root.down-line;
+                        up-line: root.up-line;
+                        down-area: root.down-area;
+                        up-area: root.up-area;
+                    }
+                    Text { text: root.ip-line; color: Theme.muted; font-size: 10.5px; overflow: elide; vertical-alignment: center; }
+                }
+                // v1.1.1: opacity always on the right edge, same as the full view
+                VerticalLayout {
+                    alignment: start;
+                    OpacityStrip { value <=> root.win-opacity; changed(v) => { root.opacity-changed(v); } }
+                }
             }
         }
     }
@@ -561,7 +564,6 @@ export component AppWindow inherits Window {
                     Text { text: "Internet Control"; color: Theme.text; font-size: 13px; font-weight: 600; vertical-alignment: center; }
                     Text { text: "v" + root.version; color: Theme.faint; font-size: 11.5px; vertical-alignment: center; }
                 }
-                VerticalLayout { alignment: center; OpacityButton { value <=> root.win-opacity; active: root.show-opacity; clicked => { root.show-opacity = !root.show-opacity; } changed(v) => { root.opacity-changed(v); } } }
                 VerticalLayout { alignment: center; IconButton { icon: Theme.dark ? root.i-sun : root.i-moon; clicked => { Theme.dark = !Theme.dark; root.apply-scheme(); root.theme-changed(Theme.dark); } } }
                 VerticalLayout { alignment: center; IconButton { icon: root.i-pin; active: root.pinned; clicked => { root.pinned = !root.pinned; root.pin-changed(root.pinned); } } }
                 VerticalLayout { alignment: center; IconButton { icon: root.i-shrink; clicked => { root.minimal = true; root.minimal-changed(true); } } }
@@ -572,18 +574,11 @@ export component AppWindow inherits Window {
             }
         }
 
-        // ---- opacity row (v1.1): same button in both views
-        if root.show-opacity: HorizontalLayout {
-            padding-left: 16px;
-            padding-right: 16px;
-            padding-bottom: 8px;
-            spacing: 10px;
-            Text { text: "Opacity"; color: Theme.muted; font-size: 12px; vertical-alignment: center; }
-            Slider { horizontal-stretch: 1; value <=> root.win-opacity; changed(v) => { root.opacity-changed(v); } }
-            Text { text: round(root.win-opacity * 100) + "%"; color: Theme.text; font-size: 12px; vertical-alignment: center; width: 40px; }
-            Text { text: "Tip: scroll over the drop icon"; color: Theme.faint; font-size: 11px; vertical-alignment: center; }
-        }
-
+        // v1.1.1: content on the left, opacity strip always on the right edge
+        HorizontalLayout {
+        vertical-stretch: 1;
+        VerticalLayout {
+        horizontal-stretch: 1;
         // ---- tabs
         HorizontalLayout {
             padding-left: 16px;
@@ -1011,6 +1006,14 @@ export component AppWindow inherits Window {
                 }
             }
         }
+        } // content column
+        VerticalLayout {
+            alignment: start;
+            padding-right: 6px;
+            padding-top: 2px;
+            OpacityStrip { value <=> root.win-opacity; changed(v) => { root.opacity-changed(v); } }
+        }
+        } // content + opacity strip
     }
 
     // ---- firewall question (v1.1), on top of both views
