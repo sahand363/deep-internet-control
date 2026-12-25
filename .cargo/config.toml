@@ -1,0 +1,5 @@
+# v1.1.3: link the MSVC C runtime statically, so internet-control.exe runs
+# on a fresh Windows without the "VCRUNTIME140.dll was not found" error
+# (no Visual C++ Redistributable needed).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
