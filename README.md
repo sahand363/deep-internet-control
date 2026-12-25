@@ -1,4 +1,4 @@
-# Internet Control — Usage Meter (v1.1.2)
+# Internet Control — Usage Meter (v1.1.3)
 
 A Windows 10/11 (x64) internet usage meter written in Rust. It shows
 **real, precise upload and download** — including over PDAnet phone
@@ -16,6 +16,9 @@ per-app list with **Block / Unblock**, like NetLimiter.
 Next step: per-app speed limiting.
 
 ## What's new
+
+### v1.1.3
+- Runs on a fresh Windows install: the C runtime is now linked into the exe, so the "VCRUNTIME140.dll was not found" error is gone and no Visual C++ Redistributable is needed.
 
 ### v1.1.2
 - The graph fills its whole height: the highest point of the last 60 seconds sits at the top and the scale follows it every second. Fixed the empty bands above and below the curve (the path was letterboxed).
@@ -100,7 +103,7 @@ log file next to the exe.
 
 ## Install
 
-1. Download `internet-control-v1.1.2-windows-x64.zip` from Releases.
+1. Download `internet-control-v1.1.3-windows-x64.zip` from Releases.
 2. Unzip it anywhere. **Keep these files together in one folder:**
    `internet-control.exe`, `WinDivert.dll`, `WinDivert64.sys`.
 3. Run `internet-control.exe` and accept the UAC prompt — WinDivert and
